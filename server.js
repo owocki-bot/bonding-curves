@@ -148,7 +148,49 @@ async function verifyETHTransfer(txHash, minAmount) {
 // ============================================================================
 
 // Create new bonding curve token
-app.post('/curves', (req, res) => {
+
+// ============================================================================
+// WHITELIST MIDDLEWARE
+// ============================================================================
+
+let _whitelistCache = null;
+let _whitelistCacheTime = 0;
+const WHITELIST_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+
+async function fetchWhitelist() {
+  const now = Date.now();
+  if (_whitelistCache && (now - _whitelistCacheTime) < WHITELIST_CACHE_TTL) {
+    return _whitelistCache;
+  }
+  try {
+    const res = await fetch('https://www.owockibot.xyz/api/whitelist');
+    const data = await res.json();
+    _whitelistCache = new Set(data.map(e => (e.address || e).toLowerCase()));
+    _whitelistCacheTime = now;
+    return _whitelistCache;
+  } catch (err) {
+    console.error('Whitelist fetch failed:', err.message);
+    if (_whitelistCache) return _whitelistCache;
+    return new Set();
+  }
+}
+
+function requireWhitelist(addressField = 'address') {
+  return async (req, res, next) => {
+    const addr = req.body?.[addressField] || req.body?.creator || req.body?.participant || req.body?.sender || req.body?.from || req.body?.address;
+    if (!addr) {
+      return res.status(400).json({ error: 'Address required' });
+    }
+    const whitelist = await fetchWhitelist();
+    if (!whitelist.has(addr.toLowerCase())) {
+      return res.status(403).json({ error: 'Invite-only. Tag @owockibot on X to request access.' });
+    }
+    next();
+  };
+}
+
+
+app.post('/curves', requireWhitelist(), (req, res) => {
   const { name, symbol, basePrice, slope } = req.body;
 
   if (!name || !symbol) {
@@ -287,7 +329,7 @@ app.get('/curves/:id/quote/sell', (req, res) => {
 // ============================================================================
 
 // Buy tokens
-app.post('/curves/:id/buy', async (req, res) => {
+app.post('/curves/:id/buy', requireWhitelist(), async (req, res) => {
   const curve = curves.get(req.params.id);
   if (!curve) return res.status(404).json({ error: 'Curve not found' });
 
@@ -377,7 +419,7 @@ app.post('/curves/:id/buy', async (req, res) => {
 });
 
 // Sell tokens
-app.post('/curves/:id/sell', async (req, res) => {
+app.post('/curves/:id/sell', requireWhitelist(), async (req, res) => {
   const curve = curves.get(req.params.id);
   if (!curve) return res.status(404).json({ error: 'Curve not found' });
 
